@@ -348,6 +348,7 @@ read_line:
     push cx
     xor cx, cx
     mov di, input_buffer
+    mov byte [hist_view], 0
 .loop:
     xor ax, ax
     int 0x16
@@ -381,11 +382,12 @@ read_line:
     mov ah, 0x02
     int 0x10
     jmp .loop
-.history_up:
-    ; clear current line on screen
-.hu_clear:
+
+.clear_line:
+    ; clear cx chars from screen and buffer position
+.cl_loop:
     cmp cx, 0
-    je .hu_copy
+    je .cl_done
     dec cx
     dec di
     mov ah, 0x03
@@ -401,12 +403,31 @@ read_line:
     mov cx, 1
     int 0x10
     pop cx
-    jmp .hu_clear
-.hu_copy:
-    mov di, input_buffer
+    jmp .cl_loop
+.cl_done:
+    ret
+
+.history_up:
+    mov al, [hist_count]
+    cmp al, 0
+    je .loop
+    mov al, [hist_view]
+    cmp al, [hist_count]
+    jae .loop
+    inc byte [hist_view]
+    call .clear_line
+    ; compute entry index = (hist_next - hist_view + 8) % 8
+    mov al, [hist_next]
+    sub al, [hist_view]
+    add al, 8
+    and al, 7
+    mov bl, 64
+    mul bl
     mov si, hist_buf
+    add si, ax
+    mov di, input_buffer
     xor cx, cx
-.hu_loop:
+.hu_copy:
     lodsb
     cmp al, 0
     je .loop
@@ -429,27 +450,50 @@ read_line:
     inc dl
     mov ah, 0x02
     int 0x10
-    jmp .hu_loop
+    jmp .hu_copy
+
 .history_down:
-.hd_clear:
-    cmp cx, 0
+    cmp byte [hist_view], 0
     je .loop
-    dec cx
-    dec di
-    mov ah, 0x03
-    mov bh, 0
-    int 0x10
-    dec dl
-    mov ah, 0x02
-    int 0x10
-    mov ax, 0x0920
+    dec byte [hist_view]
+    call .clear_line
+    cmp byte [hist_view], 0
+    je .loop
+    mov al, [hist_next]
+    sub al, [hist_view]
+    add al, 8
+    and al, 7
+    mov bl, 64
+    mul bl
+    mov si, hist_buf
+    add si, ax
+    mov di, input_buffer
+    xor cx, cx
+.hd_copy:
+    lodsb
+    cmp al, 0
+    je .loop
+    cmp cl, 63
+    jae .loop
+    stosb
+    inc cx
+    push ax
+    mov ah, 0x09
     mov bh, 0
     mov bl, [theme_color]
     push cx
     mov cx, 1
     int 0x10
     pop cx
-    jmp .hd_clear
+    pop ax
+    mov ah, 0x03
+    mov bh, 0
+    int 0x10
+    inc dl
+    mov ah, 0x02
+    int 0x10
+    jmp .hd_copy
+
 .backspace:
     cmp cx, 0
     je .loop
@@ -470,17 +514,25 @@ read_line:
     int 0x10
     pop cx
     jmp .loop
+
 .enter:
     xor al, al
     stosb
     ; save to history if not empty
     cmp byte [input_buffer], 0
     je .no_hist
+    push ax
+    push bx
+    push cx
     push si
     push di
-    push cx
-    mov si, input_buffer
+    ; dest = hist_buf + hist_next*64
+    mov al, [hist_next]
+    mov bl, 64
+    mul bl
     mov di, hist_buf
+    add di, ax
+    mov si, input_buffer
     mov cx, 64
 .hc:
     lodsb
@@ -489,10 +541,22 @@ read_line:
     je .hc_done
     loop .hc
 .hc_done:
-    pop cx
+    ; advance hist_next/count
+    mov al, [hist_next]
+    inc al
+    and al, 7
+    mov [hist_next], al
+    cmp byte [hist_count], 8
+    jae .hc_cnt_done
+    inc byte [hist_count]
+.hc_cnt_done:
     pop di
     pop si
+    pop cx
+    pop bx
+    pop ax
 .no_hist:
+    mov byte [hist_view], 0
     call newline
     pop cx
     pop di
@@ -1363,145 +1427,190 @@ do_editor:
     push dx
     push si
     push di
-    call clear_screen
-    mov ah, 0x02
-    xor bh, bh
-    xor dx, dx
-    int 0x10
-    mov bl, 0x70
-    mov si, editor_bar
-    call print_attr
+
     mov word [editor_len], 0
-    mov ah, 0x02
-    xor bh, bh
-    mov dh, 2
-    mov dl, 0
-    int 0x10
-    mov ah, 0x01
-    mov cx, 0x0607
-    int 0x10
-.editor_loop:
+    mov word [editor_cur], 0
+    mov byte [editor_buffer], 0
+    call editor_redraw
+
+.loop:
     xor ax, ax
     int 0x16
-    cmp al, 27
-    je .editor_exit
-    cmp al, 0x08
-    je .editor_backspace
-    cmp al, 0x0D
-    je .editor_enter
+    cmp al, 27              ; Esc
+    je .exit
+    cmp al, 0x13            ; Ctrl+S
+    je .save
+    cmp al, 0x08            ; Backspace
+    je .backspace
+    cmp al, 0x0D            ; Enter
+    je .enter
+    cmp ah, 0x4B            ; Left
+    je .left
+    cmp ah, 0x4D            ; Right
+    je .right
+    cmp ah, 0x47            ; Home
+    je .home
+    cmp ah, 0x4F            ; End
+    je .end
+    cmp ah, 0x53            ; Delete
+    je .del
     cmp al, 32
-    jb .editor_loop
+    jb .loop
     cmp al, 126
-    ja .editor_loop
-    cmp word [editor_len], 1020
-    jae .editor_loop
+    ja .loop
+    ; insert char at cursor
+    mov bx, [editor_len]
+    cmp bx, 1000
+    jae .loop
+    ; shift right from end to cur
+    mov si, editor_buffer
+    add si, bx
+    mov di, si
+    inc di
+    mov cx, bx
+    sub cx, [editor_cur]
+    std
+    rep movsb
+    cld
+    ; write char
     mov di, editor_buffer
-    add di, [editor_len]
-    stosb
+    add di, [editor_cur]
+    mov [di], al
     inc word [editor_len]
-    push ax
-    mov ah, 0x09
-    xor bh, bh
-    mov bl, [theme_color]
-    mov cx, 1
-    int 0x10
-    pop ax
-    mov ah, 0x03
-    xor bh, bh
-    int 0x10
-    inc dl
-    cmp dl, 80
-    jb .set_cur
-    xor dl, dl
-    inc dh
-    cmp dh, 24
-    jb .set_cur
-    call editor_scroll
-    mov dh, 23
-.set_cur:
-    mov ah, 0x02
-    xor bh, bh
-    int 0x10
-    jmp .editor_loop
-.editor_enter:
-    cmp word [editor_len], 1018
-    jae .editor_loop
+    inc word [editor_cur]
+    ; null terminate
     mov di, editor_buffer
     add di, [editor_len]
-    mov al, 0x0D
-    stosb
-    mov al, 0x0A
-    stosb
+    mov byte [di], 0
+    call editor_redraw
+    jmp .loop
+
+.backspace:
+    cmp word [editor_cur], 0
+    je .loop
+    ; if deleting CRLF pair, handle simply by deleting one char
+    mov bx, [editor_cur]
+    dec bx
+    mov si, editor_buffer
+    add si, bx
+    ; shift left from cur to end
+    mov di, si
+    mov si, editor_buffer
+    add si, [editor_cur]
+    mov cx, [editor_len]
+    sub cx, [editor_cur]
+    inc cx
+    cld
+    rep movsb
+    dec word [editor_cur]
+    dec word [editor_len]
+    mov di, editor_buffer
+    add di, [editor_len]
+    mov byte [di], 0
+    call editor_redraw
+    jmp .loop
+
+.del:
+    mov ax, [editor_cur]
+    cmp ax, [editor_len]
+    jae .loop
+    ; shift left from cur+1
+    mov di, editor_buffer
+    add di, [editor_cur]
+    mov si, di
+    inc si
+    mov cx, [editor_len]
+    sub cx, [editor_cur]
+    cld
+    rep movsb
+    dec word [editor_len]
+    mov di, editor_buffer
+    add di, [editor_len]
+    mov byte [di], 0
+    call editor_redraw
+    jmp .loop
+
+.enter:
+    mov bx, [editor_len]
+    cmp bx, 1000
+    jae .loop
+    ; insert CR LF
+    ; make room for 2 bytes
+    mov si, editor_buffer
+    add si, bx
+    mov di, si
+    add di, 2
+    mov cx, bx
+    sub cx, [editor_cur]
+    std
+    rep movsb
+    cld
+    mov di, editor_buffer
+    add di, [editor_cur]
+    mov byte [di], 0x0D
+    mov byte [di+1], 0x0A
     add word [editor_len], 2
-    mov ah, 0x03
-    xor bh, bh
-    int 0x10
-    xor dl, dl
-    inc dh
-    cmp dh, 24
-    jb .set_cur_enter
-    call editor_scroll
-    mov dh, 23
-.set_cur_enter:
-    mov ah, 0x02
-    xor bh, bh
-    int 0x10
-    jmp .editor_loop
-.editor_backspace:
-    cmp word [editor_len], 0
-    je .editor_loop
+    add word [editor_cur], 2
     mov di, editor_buffer
     add di, [editor_len]
-    dec di
-    cmp byte [di], 0x0A
-    jne .normal_bs
-    dec word [editor_len]
-    dec di
-    cmp byte [di], 0x0D
-    jne .skip_cr
-    dec word [editor_len]
-.skip_cr:
-    mov ah, 0x03
-    xor bh, bh
-    int 0x10
-    cmp dh, 2
-    jbe .editor_loop
-    dec dh
-    mov dl, 79
-    mov ah, 0x02
-    xor bh, bh
-    int 0x10
-    jmp .editor_loop
-.normal_bs:
-    dec word [editor_len]
-    mov ah, 0x03
-    xor bh, bh
-    int 0x10
-    cmp dl, 0
-    je .wrap_bs
-    dec dl
-    mov ah, 0x02
-    xor bh, bh
-    int 0x10
-    mov ax, 0x0920
-    mov bl, [theme_color]
-    mov cx, 1
-    int 0x10
-    jmp .editor_loop
-.wrap_bs:
-    cmp dh, 2
-    jbe .editor_loop
-    dec dh
-    mov dl, 79
-    mov ah, 0x02
-    xor bh, bh
-    int 0x10
-    mov ax, 0x0920
-    mov bl, [theme_color]
-    mov cx, 1
-    int 0x10
-    jmp .editor_loop
-.editor_exit:
+    mov byte [di], 0
+    call editor_redraw
+    jmp .loop
+
+.left:
+    cmp word [editor_cur], 0
+    je .loop
+    dec word [editor_cur]
+    call editor_redraw
+    jmp .loop
+
+.right:
+    mov ax, [editor_cur]
+    cmp ax, [editor_len]
+    jae .loop
+    inc word [editor_cur]
+    call editor_redraw
+    jmp .loop
+
+.home:
+    ; move to start of current line
+.hom:
+    cmp word [editor_cur], 0
+    je .home_done
+    mov si, editor_buffer
+    add si, [editor_cur]
+    dec si
+    cmp byte [si], 0x0A
+    je .home_done
+    dec word [editor_cur]
+    jmp .hom
+.home_done:
+    call editor_redraw
+    jmp .loop
+
+.end:
+    ; move to end of current line
+.endloop:
+    mov ax, [editor_cur]
+    cmp ax, [editor_len]
+    jae .end_done
+    mov si, editor_buffer
+    add si, ax
+    cmp byte [si], 0x0D
+    je .end_done
+    inc word [editor_cur]
+    jmp .endloop
+.end_done:
+    call editor_redraw
+    jmp .loop
+
+.save:
+    ; prompt for filename and save
+    call editor_save_prompt
+    call editor_redraw
+    jmp .loop
+
+.exit:
     mov di, editor_buffer
     add di, [editor_len]
     mov byte [di], 0
@@ -1513,18 +1622,216 @@ do_editor:
     pop ax
     ret
 
-editor_scroll:
+; redraw editor screen and place cursor according to editor_cur
+editor_redraw:
     push ax
     push bx
     push cx
     push dx
-    mov ax, 0x0601
-    mov bh, [theme_color]
-    mov ch, 2
-    mov cl, 0
-    mov dh, 24
-    mov dl, 79
+    push si
+    push di
+
+    call clear_screen
+    ; status bar
+    mov ah, 0x02
+    xor bh, bh
+    xor dx, dx
     int 0x10
+    mov bl, 0x70
+    mov si, editor_bar
+    call print_attr
+
+    ; draw buffer
+    mov ah, 0x02
+    xor bh, bh
+    mov dh, 2
+    mov dl, 0
+    int 0x10
+
+    mov si, editor_buffer
+    mov cx, [editor_len]
+    xor di, di              ; index
+    mov byte [mine_tx], 2   ; cursor row
+    mov byte [mine_ty], 0   ; cursor col
+    mov byte [fs_tmp_len], 2 ; current draw row
+    mov byte [fs_tmp_len+1], 0 ; current draw col
+
+.draw:
+    cmp di, cx
+    jae .draw_done
+    mov al, [si]
+    ; is this cursor position?
+    cmp di, [editor_cur]
+    jne .not_cur
+    mov al, [fs_tmp_len]
+    mov [mine_tx], al
+    mov al, [fs_tmp_len+1]
+    mov [mine_ty], al
+.not_cur:
+    mov al, [si]
+    cmp al, 0x0D
+    je .cr
+    cmp al, 0x0A
+    je .lf
+    ; printable
+    cmp byte [fs_tmp_len], 24
+    jae .skip_char
+    push ax
+    push cx
+    mov ah, 0x09
+    xor bh, bh
+    mov bl, [theme_color]
+    mov cx, 1
+    int 0x10
+    pop cx
+    pop ax
+    inc byte [fs_tmp_len+1]
+    cmp byte [fs_tmp_len+1], 80
+    jb .setpos_char
+    mov byte [fs_tmp_len+1], 0
+    inc byte [fs_tmp_len]
+.setpos_char:
+    mov ah, 0x02
+    xor bh, bh
+    mov dh, [fs_tmp_len]
+    mov dl, [fs_tmp_len+1]
+    int 0x10
+.skip_char:
+    inc si
+    inc di
+    jmp .draw
+.cr:
+    inc si
+    inc di
+    jmp .draw
+.lf:
+    mov byte [fs_tmp_len+1], 0
+    inc byte [fs_tmp_len]
+    mov ah, 0x02
+    xor bh, bh
+    mov dh, [fs_tmp_len]
+    mov dl, 0
+    int 0x10
+    inc si
+    inc di
+    jmp .draw
+
+.draw_done:
+    ; if cursor at end
+    cmp di, [editor_cur]
+    jne .place_cursor
+    mov al, [fs_tmp_len]
+    mov [mine_tx], al
+    mov al, [fs_tmp_len+1]
+    mov [mine_ty], al
+
+.place_cursor:
+    mov ah, 0x02
+    xor bh, bh
+    mov dh, [mine_tx]
+    mov dl, [mine_ty]
+    int 0x10
+
+    pop di
+    pop si
+    pop dx
+    pop cx
+    pop bx
+    pop ax
+    ret
+
+editor_save_prompt:
+    push ax
+    push bx
+    push cx
+    push dx
+    push si
+    push di
+    ; show prompt on bottom line
+    mov ah, 0x02
+    xor bh, bh
+    mov dh, 24
+    mov dl, 0
+    int 0x10
+    mov si, fs_prompt_save
+    call print_string
+    call read_line
+    cmp byte [input_buffer], 0
+    je .done
+    ; save buffer as file (reuse do_save logic partially)
+    call fs_load_dir
+    jc .err
+    mov di, fs_dir_buffer
+    mov cx, 32
+    mov bx, 0xFFFF
+    xor dx, dx
+.scan:
+    cmp byte [di + 15], 1
+    je .check_exist
+    cmp bx, 0xFFFF
+    jne .advance
+    mov bx, dx
+    jmp .advance
+.check_exist:
+    push cx
+    push di
+    mov si, input_buffer
+    call fs_match_name
+    pop di
+    pop cx
+    jc .overwrite
+.advance:
+    add di, 16
+    inc dx
+    dec cx
+    jnz .scan
+    cmp bx, 0xFFFF
+    je .full
+    mov ax, bx
+    shl ax, 4
+    mov di, fs_dir_buffer
+    add di, ax
+    mov dx, bx
+.overwrite:
+    mov ax, dx
+    shl ax, 1
+    add ax, 2
+    mov [di + 11], ax
+    mov ax, [editor_len]
+    mov [di + 13], ax
+    mov byte [di + 15], 1
+    push di
+    mov si, input_buffer
+    mov cx, 11
+.copy_name:
+    lodsb
+    or al, al
+    jz .pad
+    stosb
+    loop .copy_name
+    jmp .name_done
+.pad:
+    mov al, ' '
+    rep stosb
+.name_done:
+    pop di
+    mov ax, [di + 11]
+    mov bx, editor_buffer
+    call write_sector_lba
+    jc .err
+    inc ax
+    add bx, 512
+    call write_sector_lba
+    jc .err
+    call fs_save_dir
+    jc .err
+    jmp .done
+.full:
+.err:
+    ; just return to editor
+.done:
+    pop di
+    pop si
     pop dx
     pop cx
     pop bx

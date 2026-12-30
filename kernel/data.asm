@@ -11,7 +11,7 @@ times 60 db 0xCD
 db 0xBB, 0x0d, 0x0a, 0
 
 menu_title:
-db 0xBA, '                    microDOS v0.9.5 Boot Menu               ', 0xBA, 0x0d, 0x0a, 0
+db 0xBA, '                    microDOS v0.9.6 Boot Menu               ', 0xBA, 0x0d, 0x0a, 0
 
 menu_sep:
 db 0xCC
@@ -46,7 +46,7 @@ times 60 db 0xCD
 db 0xBB, 0x0d, 0x0a, 0
 
 v16_title_line:
-db 0xBA, '                    microDOS Visual16 v0.9.5                ', 0xBA, 0x0d, 0x0a, 0
+db 0xBA, '                    microDOS Visual16 v0.9.6                ', 0xBA, 0x0d, 0x0a, 0
 
 v16_sep:
 db 0xCC
@@ -160,7 +160,7 @@ times 60 db 0xCD
 db 0xBB, 0x0d, 0x0a
 db 0xBA, '                       SYSTEM INFO                          ', 0xBA, 0x0d, 0x0a
 db 0xBA, '                                                            ', 0xBA, 0x0d, 0x0a
-db 0xBA, '                     microDOS v0.9.5                        ', 0xBA, 0x0d, 0x0a
+db 0xBA, '                     microDOS v0.9.6                        ', 0xBA, 0x0d, 0x0a
 db 0xBA, '                      16-bit Real Mode                      ', 0xBA, 0x0d, 0x0a
 db 0xBA, '                                                            ', 0xBA, 0x0d, 0x0a
 db 0xBA, '                  Press any key to return...                ', 0xBA, 0x0d, 0x0a
@@ -194,7 +194,7 @@ db 0x0d, 0x0a, 'Press any key to return...', 0
 editor_bar:
 db ' microDOS Editor | ESC: Exit | "save" to store            ', 0
 
-banner          db 'microDOS v0.9.5 PyShell - 16-bit OS', 0x0d, 0x0a
+banner          db 'microDOS v0.9.6 PyShell - 16-bit OS', 0x0d, 0x0a
                 db 'type "help", "run FILE" for scripts', 0x0d, 0x0a, 0
 prompt          db '> ', 0
 unknown_msg     db 'unknown command', 0x0d, 0x0a, 0
@@ -214,13 +214,13 @@ help_msg        db 'commands:', 0x0d, 0x0a
                 db '  input("name? ")', 0x0d, 0x0a, 0
 time_msg        db 'time: ', 0
 date_msg        db 'date: ', 0
-ver_msg         db 'microDOS v0.9.5 (16-bit real mode)', 0x0d, 0x0a, 0
+ver_msg         db 'microDOS v0.9.6 (16-bit real mode)', 0x0d, 0x0a, 0
 mem_msg         db 'Base memory: ', 0
 mem_kb_msg      db ' KB', 0x0d, 0x0a, 0
 beep_msg        db 'Beep!', 0x0d, 0x0a, 0
 colon           db ':', 0
 reboot_msg      db 'reboot...', 0x0d, 0x0a, 0
-info_msg        db 'microDOS v0.9.5 PyShell', 0x0d, 0x0a
+info_msg        db 'microDOS v0.9.6 PyShell', 0x0d, 0x0a
                 db '16-bit Real Mode, FlatFS', 0x0d, 0x0a
                 db 'Python-like script engine', 0x0d, 0x0a, 0
 crlf            db 0x0d, 0x0a, 0
@@ -232,7 +232,7 @@ neo_logo        db 0x0d, 0x0a
                 db '| |  ||| ||  \_|    /| \_/|| |_/|| \_/|\___ |', 0x0d, 0x0a
                 db '\_/  \|\_/\____|_/\_\\____/\____/\____/\____/', 0x0d, 0x0a
                 db 0
-neo_os          db 'OS:           microDOS 0.9.5', 0x0d, 0x0a, 0
+neo_os          db 'OS:           microDOS 0.9.6', 0x0d, 0x0a, 0
 neo_kernel      db 'Kernel:       16-bit x86', 0x0d, 0x0a, 0
 neo_arch        db 'Architecture: 8086/80286', 0x0d, 0x0a, 0
 neo_time_label  db 'Time:         ', 0
@@ -327,12 +327,13 @@ boot_drive      db 0x00
 input_buffer    times 64 db 0
 
 editor_len      dw 0
+editor_cur      dw 0
 editor_buffer   times 1024 db 0
 
 fs_dir_buffer   times 512 db 0
 fs_file_buffer  times 1024 db 0
 
-gfx_title       db 'microDOS 0.9.5 Graphics', 0
+gfx_title       db 'microDOS 0.9.6 Graphics', 0
 gfx_box_text    db 'Mode 13h', 0
 gfx_hint        db 'Press any key to return...', 0
 
@@ -389,7 +390,10 @@ fs_name2_buf    times 13 db 0
 fs_tmp_word     dw 0
 fs_tmp_len      dw 0
 
-hist_buf        times 64 db 0
+hist_buf        times 512 db 0
+hist_count      db 0
+hist_next       db 0
+hist_view       db 0
 
 ; --- 2048 data ---
 g2048_title     db '2048 (text mode)', 0
