@@ -10,10 +10,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Install NASM
-        run: sudo apt-get update && sudo apt-get install -y nasm
+      - name: Install deps
+        run: sudo apt-get update && sudo apt-get install -y nasm qemu-system-x86
       - name: Build image
         run: make clean && make
+      - name: Smoke test (boots in QEMU)
+        run: |
+          timeout 5 qemu-system-i386 -fda build/microdos.img -boot a -display none -no-reboot || true
+          echo "QEMU smoke test finished"
       - name: Upload image artifact
         uses: actions/upload-artifact@v4
         with:

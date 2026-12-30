@@ -9,8 +9,10 @@ This project is a cleaned-up/refactored version of the original [microDOS protot
 - 16-bit real-mode boot sector + kernel (BIOS interrupts)
 - Boot menu (Visual16 menu / text shell)
 - Text shell with commands and a tiny script engine
-- Built-in apps: editor, snake, minesweeper, clock, calc, neofetch, graphics demo, files (DIR)
-- Visual16 menu (text UI) with Minesweeper entry
+- Built-in apps: editor, snake, minesweeper, tetris, 2048, clock, calc, neofetch, graphics demo, files (DIR)
+- Visual16 menu (text UI)
+- PC speaker beep, RTC date/time, base memory info
+- Command history (Up/Down)
 
 ## What was fixed/improved vs original
 
@@ -25,8 +27,8 @@ This project is a cleaned-up/refactored version of the original [microDOS protot
 ## Commands (shell)
 
 - `help`, `dir`, `type`, `save`, `del`, `copy`, `ren`, `edit`, `run`
-- `time`, `clear`, `info`, `neofetch`, `calc`
-- `snake`, `mines`, `gfx`, `visual16`, `theme`, `reboot`
+- `time`, `date`, `clear`/`cls`, `info`, `neofetch`, `calc`, `mem`, `ver`, `beep`
+- `snake`, `mines`, `tetris`, `2048`, `gfx`, `visual16`, `theme`, `reboot`
 
 Shell extras:
 - `Up/Down` arrow: command history (last command recall)

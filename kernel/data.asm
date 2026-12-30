@@ -200,8 +200,8 @@ prompt          db '> ', 0
 unknown_msg     db 'unknown command', 0x0d, 0x0a, 0
 help_msg        db 'commands:', 0x0d, 0x0a
                 db '  help dir type save del copy ren edit run', 0x0d, 0x0a
-                db '  time clear info neofetch calc', 0x0d, 0x0a
-                db '  snake mines gfx visual16 theme reboot', 0x0d, 0x0a
+                db '  time date clear cls info neofetch calc mem ver', 0x0d, 0x0a
+                db '  snake mines tetris 2048 gfx visual16 theme beep reboot', 0x0d, 0x0a
                 db '', 0x0d, 0x0a
                 db 'script example:', 0x0d, 0x0a
                 db '  x = 5', 0x0d, 0x0a
@@ -213,6 +213,11 @@ help_msg        db 'commands:', 0x0d, 0x0a
                 db '      print("small")', 0x0d, 0x0a
                 db '  input("name? ")', 0x0d, 0x0a, 0
 time_msg        db 'time: ', 0
+date_msg        db 'date: ', 0
+ver_msg         db 'microDOS v0.9.4 (16-bit real mode)', 0x0d, 0x0a, 0
+mem_msg         db 'Base memory: ', 0
+mem_kb_msg      db ' KB', 0x0d, 0x0a, 0
+beep_msg        db 'Beep!', 0x0d, 0x0a, 0
 colon           db ':', 0
 reboot_msg      db 'reboot...', 0x0d, 0x0a, 0
 info_msg        db 'microDOS v0.9.4 PyShell', 0x0d, 0x0a
@@ -271,6 +276,13 @@ cmd_copy        db 'copy ', 0
 cmd_ren         db 'ren ', 0
 cmd_snake       db 'snake', 0
 cmd_mines       db 'mines', 0
+cmd_date        db 'date', 0
+cmd_ver         db 'ver', 0
+cmd_mem         db 'mem', 0
+cmd_cls         db 'cls', 0
+cmd_beep        db 'beep', 0
+cmd_tetris      db 'tetris', 0
+cmd_2048        db '2048', 0
 cmd_theme       db 'theme', 0
 cmd_edit        db 'edit', 0
 cmd_gfx         db 'gfx', 0
@@ -378,3 +390,71 @@ fs_tmp_word     dw 0
 fs_tmp_len      dw 0
 
 hist_buf        times 64 db 0
+
+; --- 2048 data ---
+g2048_title     db '2048 (text mode)', 0
+g2048_help      db 'Arrows=move R=restart Esc=exit', 0
+g2048_score_msg db 'Score: ', 0
+g2048_pad       db '      ', 0
+g2048_sep       db '+------+------+------+------+', 0
+g2048_empty     db '    ', 0
+g2048_over      db 'GAME OVER! R / Esc      ', 0
+g2048_win       db 'YOU WIN! R / Esc        ', 0
+g2048_num       times 6 db 0
+g2048_board     times 16 dw 0
+g2048_line      times 4 dw 0
+g2048_tmp       times 4 dw 0
+g2048_score     dw 0
+g2048_moved     db 0
+
+; --- Tetris data ---
+tet_title       db 'TETRIS (text mode)', 0
+tet_help        db 'Arrows=move/rotate  Space=drop  Esc=exit', 0
+tet_score_msg   db 'Score: ', 0
+tet_over_msg    db 'GAME OVER! R / Esc', 0
+tet_pad         db '      ', 0
+tet_field       times 200 db 0   ; 10x20
+tet_piece       db 0
+tet_rot         db 0
+tet_px          db 0
+tet_py          db 0
+tet_score       dw 0
+tet_tick        dw 0
+; pieces: 7 pieces * 4 rotations * 4 rows (bitmask in low 4 bits)
+; I, O, T, S, Z, J, L
+tet_shapes:
+; I
+db 0,0,0,0, 1,1,1,1, 0,0,0,0, 0,0,0,0
+db 0,0,1,0, 0,0,1,0, 0,0,1,0, 0,0,1,0
+db 0,0,0,0, 0,0,0,0, 1,1,1,1, 0,0,0,0
+db 0,1,0,0, 0,1,0,0, 0,1,0,0, 0,1,0,0
+; O
+db 0,1,1,0, 0,1,1,0, 0,0,0,0, 0,0,0,0
+db 0,1,1,0, 0,1,1,0, 0,0,0,0, 0,0,0,0
+db 0,1,1,0, 0,1,1,0, 0,0,0,0, 0,0,0,0
+db 0,1,1,0, 0,1,1,0, 0,0,0,0, 0,0,0,0
+; T
+db 0,1,0,0, 1,1,1,0, 0,0,0,0, 0,0,0,0
+db 0,1,0,0, 0,1,1,0, 0,1,0,0, 0,0,0,0
+db 0,0,0,0, 1,1,1,0, 0,1,0,0, 0,0,0,0
+db 0,1,0,0, 1,1,0,0, 0,1,0,0, 0,0,0,0
+; S
+db 0,1,1,0, 1,1,0,0, 0,0,0,0, 0,0,0,0
+db 0,1,0,0, 0,1,1,0, 0,0,1,0, 0,0,0,0
+db 0,0,0,0, 0,1,1,0, 1,1,0,0, 0,0,0,0
+db 1,0,0,0, 1,1,0,0, 0,1,0,0, 0,0,0,0
+; Z
+db 1,1,0,0, 0,1,1,0, 0,0,0,0, 0,0,0,0
+db 0,0,1,0, 0,1,1,0, 0,1,0,0, 0,0,0,0
+db 0,0,0,0, 1,1,0,0, 0,1,1,0, 0,0,0,0
+db 0,1,0,0, 1,1,0,0, 1,0,0,0, 0,0,0,0
+; J
+db 1,0,0,0, 1,1,1,0, 0,0,0,0, 0,0,0,0
+db 0,1,1,0, 0,1,0,0, 0,1,0,0, 0,0,0,0
+db 0,0,0,0, 1,1,1,0, 0,0,1,0, 0,0,0,0
+db 0,1,0,0, 0,1,0,0, 1,1,0,0, 0,0,0,0
+; L
+db 0,0,1,0, 1,1,1,0, 0,0,0,0, 0,0,0,0
+db 0,1,0,0, 0,1,0,0, 0,1,1,0, 0,0,0,0
+db 0,0,0,0, 1,1,1,0, 1,0,0,0, 0,0,0,0
+db 1,1,0,0, 0,1,0,0, 0,1,0,0, 0,0,0,0

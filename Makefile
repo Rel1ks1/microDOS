@@ -27,7 +27,21 @@ run: $(IMAGE)
 run-hdd: $(IMAGE)
 	qemu-system-i386 -drive format=raw,file=$(IMAGE) -boot c
 
+# Optional: build bootable ISO (El Torito floppy emulation) if tool is available
+iso: $(IMAGE)
+	@mkdir -p $(BUILD)/iso
+	@cp $(IMAGE) $(BUILD)/iso/microdos.img
+	@if command -v xorriso >/dev/null 2>&1; then \
+		xorriso -as mkisofs -o $(BUILD)/microdos.iso -V MICRODOS -b microdos.img $(BUILD)/iso; \
+	elif command -v genisoimage >/dev/null 2>&1; then \
+		genisoimage -o $(BUILD)/microdos.iso -V MICRODOS -b microdos.img $(BUILD)/iso; \
+	elif command -v mkisofs >/dev/null 2>&1; then \
+		mkisofs -o $(BUILD)/microdos.iso -V MICRODOS -b microdos.img $(BUILD)/iso; \
+	else \
+		echo "No ISO tool found (xorriso/genisoimage/mkisofs). IMG is available at $(IMAGE)"; exit 1; \
+	fi
+
 clean:
 	rm -rf $(BUILD)
 
-.PHONY: all run run-hdd clean
+.PHONY: all run run-hdd iso clean

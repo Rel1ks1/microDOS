@@ -1815,3 +1815,1384 @@ mines_putc_plain:
     pop bx
     pop ax
     ret
+
+; =============================================
+; SMALL UTIL COMMANDS
+; =============================================
+
+do_ver:
+    push si
+    mov si, ver_msg
+    call print_string
+    pop si
+    ret
+
+do_mem:
+    push ax
+    push si
+    int 0x12            ; AX = KB of conventional memory
+    mov si, mem_msg
+    call print_string
+    call print_number_ax
+    mov si, mem_kb_msg
+    call print_string
+    pop si
+    pop ax
+    ret
+
+do_beep:
+    push ax
+    push bx
+    push cx
+    push si
+    mov si, beep_msg
+    call print_string
+    mov ax, 440         ; Hz
+    mov bx, 3           ; ticks
+    call speaker_tone
+    pop si
+    pop cx
+    pop bx
+    pop ax
+    ret
+
+; AX = frequency Hz, BX = duration in timer ticks (~18.2Hz)
+speaker_tone:
+    push ax
+    push bx
+    push cx
+    push dx
+    push di
+    mov di, ax          ; freq
+    cmp di, 0
+    je .done
+    ; PIT divisor = 1193180 / freq
+    mov ax, 0x34DC
+    mov dx, 0x0012      ; DX:AX = 1193180
+    cmp di, 0
+    je .done
+    div di              ; AX = divisor
+    mov cx, ax
+    mov al, 0xB6
+    out 0x43, al
+    mov al, cl
+    out 0x42, al
+    mov al, ch
+    out 0x42, al
+    in al, 0x61
+    or al, 3
+    out 0x61, al
+    ; wait BX ticks
+.wait:
+    cmp bx, 0
+    je .off
+    mov ah, 0
+    int 0x1A
+    mov cx, dx
+.wait_tick:
+    mov ah, 0
+    int 0x1A
+    cmp dx, cx
+    je .wait_tick
+    dec bx
+    jmp .wait
+.off:
+    in al, 0x61
+    and al, 0xFC
+    out 0x61, al
+.done:
+    pop di
+    pop dx
+    pop cx
+    pop bx
+    pop ax
+    ret
+
+do_date:
+    push ax
+    push bx
+    push cx
+    push dx
+    push si
+    mov si, date_msg
+    call print_string
+    mov ah, 0x04        ; BIOS read RTC date
+    int 0x1A
+    jc .fail
+    ; CH=century BCD, CL=year, DH=month, DL=day
+    push dx
+    mov al, ch
+    call print_bcd
+    mov al, cl
+    call print_bcd
+    mov al, '-'
+    call print_char_al
+    pop dx
+    push dx
+    mov al, dh
+    call print_bcd
+    mov al, '-'
+    call print_char_al
+    pop dx
+    mov al, dl
+    call print_bcd
+    call newline
+    jmp .done
+.fail:
+    mov si, calc_error
+    call print_string
+.done:
+    pop si
+    pop dx
+    pop cx
+    pop bx
+    pop ax
+    ret
+
+print_bcd:
+    push ax
+    push bx
+    mov bl, al
+    shr al, 4
+    and al, 0x0F
+    add al, '0'
+    call print_char_al
+    mov al, bl
+    and al, 0x0F
+    add al, '0'
+    call print_char_al
+    pop bx
+    pop ax
+    ret
+
+; =============================================
+; 2048 (text mode)
+; Arrows move, R restart, Esc exit
+; =============================================
+
+do_2048:
+    push ax
+    push bx
+    push cx
+    push dx
+    push si
+    push di
+.start:
+    call g2048_init
+    call clear_screen
+    call g2048_draw
+.loop:
+    xor ax, ax
+    int 0x16
+    cmp al, 27
+    je .exit
+    cmp al, 'r'
+    je .start
+    cmp al, 'R'
+    je .start
+    cmp ah, 0x48
+    je .up
+    cmp ah, 0x50
+    je .down
+    cmp ah, 0x4B
+    je .left
+    cmp ah, 0x4D
+    je .right
+    jmp .loop
+.up:
+    call g2048_move_up
+    jmp .after
+.down:
+    call g2048_move_down
+    jmp .after
+.left:
+    call g2048_move_left
+    jmp .after
+.right:
+    call g2048_move_right
+    jmp .after
+.after:
+    cmp al, 0
+    je .loop            ; no move
+    call g2048_spawn
+    call g2048_draw
+    call g2048_check
+    jmp .loop
+.exit:
+    pop di
+    pop si
+    pop dx
+    pop cx
+    pop bx
+    pop ax
+    ret
+
+g2048_init:
+    push ax
+    push cx
+    push di
+    mov di, g2048_board
+    mov cx, 16
+    xor ax, ax
+.cl:
+    mov [di], ax
+    add di, 2
+    loop .cl
+    mov word [g2048_score], 0
+    mov byte [g2048_moved], 0
+    call g2048_spawn
+    call g2048_spawn
+    pop di
+    pop cx
+    pop ax
+    ret
+
+; returns in AL!=0 if board changed
+g2048_spawn:
+    push bx
+    push cx
+    push dx
+    push si
+    ; count empties
+    xor cx, cx
+    mov si, g2048_board
+    mov bx, 16
+.cnt:
+    cmp word [si], 0
+    jne .ne
+    inc cx
+.ne:
+    add si, 2
+    dec bx
+    jnz .cnt
+    cmp cx, 0
+    je .done
+    ; pick random empty slot
+    mov ah, 0
+    int 0x1A
+    mov ax, dx
+    add ax, [mine_seed]
+    mov dx, 0
+    mov bx, cx
+    div bx          ; DX = index among empties
+    mov bx, dx
+    ; find that empty
+    mov si, g2048_board
+.find:
+    cmp word [si], 0
+    jne .skip
+    cmp bx, 0
+    je .place
+    dec bx
+.skip:
+    add si, 2
+    jmp .find
+.place:
+    ; 10% chance of 4
+    mov ah, 0
+    int 0x1A
+    test dx, 3
+    jz .four
+    mov word [si], 2
+    jmp .done
+.four:
+    mov word [si], 4
+.done:
+    pop si
+    pop dx
+    pop cx
+    pop bx
+    ret
+
+g2048_draw:
+    push ax
+    push bx
+    push cx
+    push dx
+    push si
+    push di
+    ; title/score
+    mov dh, 1
+    mov dl, 24
+    call mines_set_cursor
+    mov si, g2048_title
+    call print_string
+    mov dh, 2
+    mov dl, 20
+    call mines_set_cursor
+    mov si, g2048_help
+    call print_string
+    mov dh, 3
+    mov dl, 24
+    call mines_set_cursor
+    mov si, g2048_score_msg
+    call print_string
+    mov ax, [g2048_score]
+    call print_number_ax
+    mov si, g2048_pad
+    call print_string
+
+    ; grid
+    mov byte [mine_tmp_y], 0
+.row:
+    mov byte [mine_tmp_x], 0
+    ; row separator
+    mov dh, [mine_tmp_y]
+    mov al, dh
+    mov ah, 2
+    mul ah
+    add al, 5
+    mov dh, al
+    mov dl, 20
+    call mines_set_cursor
+    mov si, g2048_sep
+    call print_string
+    ; cells
+    mov dh, [mine_tmp_y]
+    mov al, dh
+    mov ah, 2
+    mul ah
+    add al, 6
+    mov dh, al
+    mov dl, 20
+    call mines_set_cursor
+    mov al, '|'
+    call mines_putc_plain
+.col:
+    mov al, ' '
+    call mines_putc_plain
+    ; get value
+    mov al, [mine_tmp_y]
+    mov bl, 4
+    mul bl
+    mov bl, [mine_tmp_x]
+    xor bh, bh
+    add ax, bx
+    shl ax, 1
+    mov si, g2048_board
+    add si, ax
+    mov ax, [si]
+    cmp ax, 0
+    jne .num
+    ; empty
+    mov si, g2048_empty
+    call print_string
+    jmp .after_num
+.num:
+    ; print number padded to 4 chars
+    call g2048_print_num4
+.after_num:
+    mov al, ' '
+    call mines_putc_plain
+    mov al, '|'
+    call mines_putc_plain
+    inc byte [mine_tmp_x]
+    cmp byte [mine_tmp_x], 4
+    jb .col
+    inc byte [mine_tmp_y]
+    cmp byte [mine_tmp_y], 4
+    jb .row
+    ; bottom separator
+    mov dh, 13
+    mov dl, 20
+    call mines_set_cursor
+    mov si, g2048_sep
+    call print_string
+    pop di
+    pop si
+    pop dx
+    pop cx
+    pop bx
+    pop ax
+    ret
+
+; print AX as 4-char right-ish field
+g2048_print_num4:
+    push ax
+    push bx
+    push cx
+    push dx
+    push si
+    ; convert to decimal string in g2048_num
+    mov di, g2048_num+3
+    mov byte [g2048_num], ' '
+    mov byte [g2048_num+1], ' '
+    mov byte [g2048_num+2], ' '
+    mov byte [g2048_num+3], ' '
+    mov byte [g2048_num+4], 0
+    mov bx, 10
+    mov cx, 4
+.pn:
+    xor dx, dx
+    div bx
+    add dl, '0'
+    mov [di], dl
+    dec di
+    cmp ax, 0
+    je .pn_done
+    loop .pn
+.pn_done:
+    mov si, g2048_num
+    call print_string
+    pop si
+    pop dx
+    pop cx
+    pop bx
+    pop ax
+    ret
+
+; move left. AL=1 if moved else 0
+g2048_move_left:
+    push bx
+    push cx
+    push dx
+    push si
+    push di
+    mov byte [g2048_moved], 0
+    mov byte [mine_tmp_y], 0
+.row:
+    ; load row into line
+    mov al, [mine_tmp_y]
+    mov bl, 4
+    mul bl
+    xor bh, bh
+    mov bl, al
+    shl bl, 1
+    mov si, g2048_board
+    add si, bx
+    ; copy 4 cells
+    mov ax, [si]
+    mov [g2048_line], ax
+    mov ax, [si+2]
+    mov [g2048_line+2], ax
+    mov ax, [si+4]
+    mov [g2048_line+4], ax
+    mov ax, [si+6]
+    mov [g2048_line+6], ax
+    call g2048_compress_merge_line
+    ; write back if changed
+    mov ax, [g2048_line]
+    cmp ax, [si]
+    jne .chg
+    mov ax, [g2048_line+2]
+    cmp ax, [si+2]
+    jne .chg
+    mov ax, [g2048_line+4]
+    cmp ax, [si+4]
+    jne .chg
+    mov ax, [g2048_line+6]
+    cmp ax, [si+6]
+    jne .chg
+    jmp .nchg
+.chg:
+    mov byte [g2048_moved], 1
+    mov ax, [g2048_line]
+    mov [si], ax
+    mov ax, [g2048_line+2]
+    mov [si+2], ax
+    mov ax, [g2048_line+4]
+    mov [si+4], ax
+    mov ax, [g2048_line+6]
+    mov [si+6], ax
+.nchg:
+    inc byte [mine_tmp_y]
+    cmp byte [mine_tmp_y], 4
+    jb .row
+    mov al, [g2048_moved]
+    pop di
+    pop si
+    pop dx
+    pop cx
+    pop bx
+    ret
+
+; reverse g2048_line, move_left, reverse
+g2048_move_right:
+    push bx
+    push cx
+    push dx
+    push si
+    push di
+    mov byte [g2048_moved], 0
+    mov byte [mine_tmp_y], 0
+.row:
+    mov al, [mine_tmp_y]
+    mov bl, 4
+    mul bl
+    xor bh, bh
+    mov bl, al
+    shl bl, 1
+    mov si, g2048_board
+    add si, bx
+    ; load reversed
+    mov ax, [si+6]
+    mov [g2048_line], ax
+    mov ax, [si+4]
+    mov [g2048_line+2], ax
+    mov ax, [si+2]
+    mov [g2048_line+4], ax
+    mov ax, [si]
+    mov [g2048_line+6], ax
+    call g2048_compress_merge_line
+    ; reverse back and compare/write
+    mov ax, [g2048_line+6]
+    cmp ax, [si]
+    jne .chg
+    mov ax, [g2048_line+4]
+    cmp ax, [si+2]
+    jne .chg
+    mov ax, [g2048_line+2]
+    cmp ax, [si+4]
+    jne .chg
+    mov ax, [g2048_line]
+    cmp ax, [si+6]
+    jne .chg
+    jmp .nchg
+.chg:
+    mov byte [g2048_moved], 1
+    mov ax, [g2048_line+6]
+    mov [si], ax
+    mov ax, [g2048_line+4]
+    mov [si+2], ax
+    mov ax, [g2048_line+2]
+    mov [si+4], ax
+    mov ax, [g2048_line]
+    mov [si+6], ax
+.nchg:
+    inc byte [mine_tmp_y]
+    cmp byte [mine_tmp_y], 4
+    jb .row
+    mov al, [g2048_moved]
+    pop di
+    pop si
+    pop dx
+    pop cx
+    pop bx
+    ret
+
+g2048_move_up:
+    push bx
+    push cx
+    push dx
+    push si
+    push di
+    mov byte [g2048_moved], 0
+    mov byte [mine_tmp_x], 0
+.col:
+    mov al, [mine_tmp_x]
+    xor ah, ah
+    shl ax, 1
+    mov si, g2048_board
+    add si, ax
+    ; load column
+    mov ax, [si]
+    mov [g2048_line], ax
+    mov ax, [si+8]
+    mov [g2048_line+2], ax
+    mov ax, [si+16]
+    mov [g2048_line+4], ax
+    mov ax, [si+24]
+    mov [g2048_line+6], ax
+    call g2048_compress_merge_line
+    ; write back
+    mov ax, [g2048_line]
+    cmp ax, [si]
+    jne .chg
+    mov ax, [g2048_line+2]
+    cmp ax, [si+8]
+    jne .chg
+    mov ax, [g2048_line+4]
+    cmp ax, [si+16]
+    jne .chg
+    mov ax, [g2048_line+6]
+    cmp ax, [si+24]
+    jne .chg
+    jmp .nchg
+.chg:
+    mov byte [g2048_moved], 1
+    mov ax, [g2048_line]
+    mov [si], ax
+    mov ax, [g2048_line+2]
+    mov [si+8], ax
+    mov ax, [g2048_line+4]
+    mov [si+16], ax
+    mov ax, [g2048_line+6]
+    mov [si+24], ax
+.nchg:
+    inc byte [mine_tmp_x]
+    cmp byte [mine_tmp_x], 4
+    jb .col
+    mov al, [g2048_moved]
+    pop di
+    pop si
+    pop dx
+    pop cx
+    pop bx
+    ret
+
+g2048_move_down:
+    push bx
+    push cx
+    push dx
+    push si
+    push di
+    mov byte [g2048_moved], 0
+    mov byte [mine_tmp_x], 0
+.col:
+    mov al, [mine_tmp_x]
+    xor ah, ah
+    shl ax, 1
+    mov si, g2048_board
+    add si, ax
+    ; load reversed column
+    mov ax, [si+24]
+    mov [g2048_line], ax
+    mov ax, [si+16]
+    mov [g2048_line+2], ax
+    mov ax, [si+8]
+    mov [g2048_line+4], ax
+    mov ax, [si]
+    mov [g2048_line+6], ax
+    call g2048_compress_merge_line
+    ; write back reversed
+    mov ax, [g2048_line+6]
+    cmp ax, [si]
+    jne .chg
+    mov ax, [g2048_line+4]
+    cmp ax, [si+8]
+    jne .chg
+    mov ax, [g2048_line+2]
+    cmp ax, [si+16]
+    jne .chg
+    mov ax, [g2048_line]
+    cmp ax, [si+24]
+    jne .chg
+    jmp .nchg
+.chg:
+    mov byte [g2048_moved], 1
+    mov ax, [g2048_line+6]
+    mov [si], ax
+    mov ax, [g2048_line+4]
+    mov [si+8], ax
+    mov ax, [g2048_line+2]
+    mov [si+16], ax
+    mov ax, [g2048_line]
+    mov [si+24], ax
+.nchg:
+    inc byte [mine_tmp_x]
+    cmp byte [mine_tmp_x], 4
+    jb .col
+    mov al, [g2048_moved]
+    pop di
+    pop si
+    pop dx
+    pop cx
+    pop bx
+    ret
+
+; compress and merge g2048_line (4 words) to the left
+g2048_compress_merge_line:
+    push ax
+    push bx
+    push cx
+    push si
+    push di
+    ; compress
+    mov si, g2048_line
+    mov di, g2048_tmp
+    xor cx, cx
+    mov bx, 4
+.c:
+    mov ax, [si]
+    cmp ax, 0
+    je .cz
+    mov [di], ax
+    add di, 2
+    inc cx
+.cz:
+    add si, 2
+    dec bx
+    jnz .c
+    ; fill zeros
+.fill:
+    cmp cx, 4
+    jae .merge
+    mov word [di], 0
+    add di, 2
+    inc cx
+    jmp .fill
+.merge:
+    ; merge adjacent equal
+    mov si, g2048_tmp
+    cmp word [si], 0
+    je .nom
+    mov ax, [si]
+    cmp ax, [si+2]
+    jne .m1
+    add ax, ax
+    mov [si], ax
+    add [g2048_score], ax
+    mov ax, [si+4]
+    mov [si+2], ax
+    mov ax, [si+6]
+    mov [si+4], ax
+    mov word [si+6], 0
+    jmp .m2
+.m1:
+.m2:
+    cmp word [si+2], 0
+    je .nom
+    mov ax, [si+2]
+    cmp ax, [si+4]
+    jne .m3
+    add ax, ax
+    mov [si+2], ax
+    add [g2048_score], ax
+    mov ax, [si+6]
+    mov [si+4], ax
+    mov word [si+6], 0
+    jmp .nom
+.m3:
+    cmp word [si+4], 0
+    je .nom
+    mov ax, [si+4]
+    cmp ax, [si+6]
+    jne .nom
+    add ax, ax
+    mov [si+4], ax
+    add [g2048_score], ax
+    mov word [si+6], 0
+.nom:
+    ; copy back
+    mov ax, [g2048_tmp]
+    mov [g2048_line], ax
+    mov ax, [g2048_tmp+2]
+    mov [g2048_line+2], ax
+    mov ax, [g2048_tmp+4]
+    mov [g2048_line+4], ax
+    mov ax, [g2048_tmp+6]
+    mov [g2048_line+6], ax
+    pop di
+    pop si
+    pop cx
+    pop bx
+    pop ax
+    ret
+
+g2048_check:
+    ; check win (2048 tile) / no moves (simple: any empty or merge possible)
+    push ax
+    push bx
+    push si
+    mov si, g2048_board
+    mov bx, 16
+.chk:
+    cmp word [si], 2048
+    je .win
+    add si, 2
+    dec bx
+    jnz .chk
+    ; check empty
+    mov si, g2048_board
+    mov bx, 16
+.e:
+    cmp word [si], 0
+    je .ok
+    add si, 2
+    dec bx
+    jnz .e
+    ; check merges horizontally
+    mov si, g2048_board
+    mov bx, 4
+.h:
+    mov ax, [si]
+    cmp ax, [si+2]
+    je .ok
+    mov ax, [si+2]
+    cmp ax, [si+4]
+    je .ok
+    mov ax, [si+4]
+    cmp ax, [si+6]
+    je .ok
+    add si, 8
+    dec bx
+    jnz .h
+    ; vertical
+    mov si, g2048_board
+    mov bx, 4
+.v:
+    mov ax, [si]
+    cmp ax, [si+8]
+    je .ok
+    mov ax, [si+8]
+    cmp ax, [si+16]
+    je .ok
+    mov ax, [si+16]
+    cmp ax, [si+24]
+    je .ok
+    add si, 2
+    dec bx
+    jnz .v
+    ; game over
+    mov dh, 15
+    mov dl, 22
+    call mines_set_cursor
+    mov si, g2048_over
+    call print_string
+    jmp .ok
+.win:
+    mov dh, 15
+    mov dl, 22
+    call mines_set_cursor
+    mov si, g2048_win
+    call print_string
+.ok:
+    pop si
+    pop bx
+    pop ax
+    ret
+
+; =============================================
+; TETRIS (text mode)
+; =============================================
+
+do_tetris:
+    push ax
+    push bx
+    push cx
+    push dx
+    push si
+    push di
+.start:
+    call tet_init
+    call clear_screen
+    call tet_draw
+.loop:
+    ; check timer for gravity
+    mov ah, 0
+    int 0x1A
+    mov ax, dx
+    sub ax, [tet_tick]
+    cmp ax, 6           ; ~1/3 sec
+    jb .no_gravity
+    mov ah, 0
+    int 0x1A
+    mov [tet_tick], dx
+    call tet_down
+    call tet_draw
+.no_gravity:
+    mov ah, 0x01
+    int 0x16
+    jz .loop
+    xor ax, ax
+    int 0x16
+    cmp al, 27
+    je .exit
+    cmp al, 'r'
+    je .start
+    cmp al, 'R'
+    je .start
+    cmp ah, 0x4B
+    je .left
+    cmp ah, 0x4D
+    je .right
+    cmp ah, 0x48
+    je .rot
+    cmp ah, 0x50
+    je .down_key
+    cmp al, ' '
+    je .drop
+    jmp .loop
+.left:
+    call tet_move_left
+    call tet_draw
+    jmp .loop
+.right:
+    call tet_move_right
+    call tet_draw
+    jmp .loop
+.rot:
+    call tet_rotate
+    call tet_draw
+    jmp .loop
+.down_key:
+    call tet_down
+    call tet_draw
+    jmp .loop
+.drop:
+    call tet_hard_drop
+    call tet_draw
+    jmp .loop
+.exit:
+    pop di
+    pop si
+    pop dx
+    pop cx
+    pop bx
+    pop ax
+    ret
+
+tet_init:
+    push ax
+    push cx
+    push di
+    mov di, tet_field
+    mov cx, 200
+    xor al, al
+.cl:
+    mov [di], al
+    inc di
+    loop .cl
+    mov word [tet_score], 0
+    mov ah, 0
+    int 0x1A
+    mov [tet_tick], dx
+    call tet_spawn
+    pop di
+    pop cx
+    pop ax
+    ret
+
+tet_spawn:
+    push ax
+    mov ah, 0
+    int 0x1A
+    mov ax, dx
+    xor ah, ah
+    mov bl, 7
+    div bl
+    mov [tet_piece], ah
+    mov byte [tet_rot], 0
+    mov byte [tet_px], 3
+    mov byte [tet_py], 0
+    ; if collision at spawn => game over (clear field message handled by draw/check)
+    call tet_can_place
+    cmp al, 0
+    jne .ok
+    ; reset field as simple game-over signal by setting score high bit? simpler: clear
+    mov byte [tet_py], 0
+.ok:
+    pop ax
+    ret
+
+; SI -> current shape data (16 bytes)
+tet_shape_ptr:
+    push ax
+    push bx
+    mov al, [tet_piece]
+    mov bl, 64          ; 4 rotations * 16 bytes
+    mul bl
+    mov bx, ax
+    mov al, [tet_rot]
+    mov ah, 16
+    mul ah
+    add bx, ax
+    mov si, tet_shapes
+    add si, bx
+    pop bx
+    pop ax
+    ret
+
+; returns AL=1 if current piece can be placed at tet_px,tet_py,tet_rot
+tet_can_place:
+    push bx
+    push cx
+    push dx
+    push si
+    push di
+    call tet_shape_ptr
+    mov byte [g2048_moved], 1   ; reuse as ok flag (1=ok)
+    xor bh, bh
+.row:
+    cmp bh, 4
+    jae .rows_done
+    xor bl, bl
+.col:
+    cmp bl, 4
+    jae .cols_done
+    mov al, [si]
+    cmp al, 0
+    je .next
+    mov al, [tet_px]
+    add al, bl
+    mov dl, [tet_py]
+    add dl, bh
+    cmp al, 10
+    jae .bad
+    cmp dl, 20
+    jae .bad
+    ; occupied?
+    push bx
+    push ax
+    mov al, dl
+    mov ah, 10
+    mul ah
+    mov bx, ax
+    pop ax
+    xor ah, ah
+    add bx, ax
+    mov di, tet_field
+    add di, bx
+    mov al, [di]
+    pop bx
+    cmp al, 0
+    jne .bad
+.next:
+    inc si
+    inc bl
+    jmp .col
+.cols_done:
+    inc bh
+    jmp .row
+.bad:
+    mov byte [g2048_moved], 0
+.rows_done:
+    mov al, [g2048_moved]
+    pop di
+    pop si
+    pop dx
+    pop cx
+    pop bx
+    ret
+
+tet_move_left:
+    dec byte [tet_px]
+    call tet_can_place
+    cmp al, 1
+    je .ok
+    inc byte [tet_px]
+.ok:
+    ret
+
+tet_move_right:
+    inc byte [tet_px]
+    call tet_can_place
+    cmp al, 1
+    je .ok
+    dec byte [tet_px]
+.ok:
+    ret
+
+tet_rotate:
+    push ax
+    mov al, [tet_rot]
+    inc al
+    and al, 3
+    mov [tet_rot], al
+    call tet_can_place
+    cmp al, 1
+    je .ok
+    ; undo
+    mov al, [tet_rot]
+    dec al
+    and al, 3
+    mov [tet_rot], al
+.ok:
+    pop ax
+    ret
+
+tet_down:
+    inc byte [tet_py]
+    call tet_can_place
+    cmp al, 1
+    je .ok
+    dec byte [tet_py]
+    call tet_lock
+    call tet_clear_lines
+    call tet_spawn
+    ; if can't place after spawn -> game over
+    call tet_can_place
+    cmp al, 1
+    je .ok
+    ; game over: show message and wait key
+    mov dh, 12
+    mov dl, 22
+    call mines_set_cursor
+    mov si, tet_over_msg
+    call print_string
+    xor ax, ax
+    int 0x16
+    cmp al, 'r'
+    je .restart
+    cmp al, 'R'
+    je .restart
+    ; exit by setting py to sentinel? just reinit on next loop via R; else ignore
+    jmp .ok
+.restart:
+    call tet_init
+.ok:
+    ret
+
+tet_hard_drop:
+.hd:
+    inc byte [tet_py]
+    call tet_can_place
+    cmp al, 1
+    je .hd
+    dec byte [tet_py]
+    call tet_lock
+    call tet_clear_lines
+    call tet_spawn
+    ret
+
+tet_lock:
+    push ax
+    push bx
+    push cx
+    push dx
+    push si
+    push di
+    call tet_shape_ptr
+    xor bh, bh
+.row:
+    cmp bh, 4
+    jae .done
+    xor bl, bl
+.col:
+    cmp bl, 4
+    jae .next_row
+    mov al, [si]
+    cmp al, 0
+    je .next
+    mov al, [tet_px]
+    add al, bl
+    mov dl, [tet_py]
+    add dl, bh
+    cmp al, 10
+    jae .next
+    cmp dl, 20
+    jae .next
+    push bx
+    push ax
+    mov al, dl
+    mov ah, 10
+    mul ah
+    mov bx, ax
+    pop ax
+    xor ah, ah
+    add bx, ax
+    mov di, tet_field
+    add di, bx
+    mov byte [di], 1
+    pop bx
+.next:
+    inc si
+    inc bl
+    jmp .col
+.next_row:
+    inc bh
+    jmp .row
+.done:
+    pop di
+    pop si
+    pop dx
+    pop cx
+    pop bx
+    pop ax
+    ret
+
+tet_clear_lines:
+    push ax
+    push bx
+    push cx
+    push dx
+    push si
+    push di
+    mov byte [mine_tmp_y], 19
+.row:
+    cmp byte [mine_tmp_y], 0xFF
+    je .done
+    ; check full
+    mov al, [mine_tmp_y]
+    mov ah, 10
+    mul ah
+    mov si, tet_field
+    add si, ax
+    mov cx, 10
+    xor bx, bx
+.chk:
+    cmp byte [si+bx], 0
+    je .notfull
+    inc bx
+    loop .chk
+    ; full line: move everything down
+    add word [tet_score], 10
+    mov al, [mine_tmp_y]
+    cmp al, 0
+    je .clear_top
+    xor ch, ch
+    mov cl, al            ; number of rows to move down
+.mv:
+    ; copy row cx-1 to cx
+    push cx
+    mov al, cl
+    dec al
+    mov ah, 10
+    mul ah
+    mov si, tet_field
+    add si, ax
+    mov di, si
+    add di, 10
+    mov cx, 10
+.cpy:
+    mov al, [si]
+    mov [di], al
+    inc si
+    inc di
+    loop .cpy
+    pop cx
+    loop .mv
+.clear_top:
+    mov di, tet_field
+    mov cx, 10
+.top:
+    mov byte [di], 0
+    inc di
+    loop .top
+    ; recheck same row
+    jmp .row
+.notfull:
+    dec byte [mine_tmp_y]
+    jmp .row
+.done:
+    pop di
+    pop si
+    pop dx
+    pop cx
+    pop bx
+    pop ax
+    ret
+
+tet_draw:
+    push ax
+    push bx
+    push cx
+    push dx
+    push si
+    push di
+    ; title
+    mov dh, 1
+    mov dl, 28
+    call mines_set_cursor
+    mov si, tet_title
+    call print_string
+    mov dh, 2
+    mov dl, 18
+    call mines_set_cursor
+    mov si, tet_help
+    call print_string
+    mov dh, 3
+    mov dl, 28
+    call mines_set_cursor
+    mov si, tet_score_msg
+    call print_string
+    mov ax, [tet_score]
+    call print_number_ax
+    mov si, tet_pad
+    call print_string
+    ; border + field
+    mov byte [mine_tmp_y], 0
+.row:
+    mov dh, [mine_tmp_y]
+    add dh, 4
+    mov dl, 25
+    call mines_set_cursor
+    mov al, '|'
+    call mines_putc_plain
+    mov byte [mine_tmp_x], 0
+.col:
+    ; is field occupied or current piece?
+    call tet_cell_filled
+    cmp al, 0
+    je .empty
+    mov al, '#'
+    mov bl, 0x0A
+    call mines_putc_attr
+    jmp .next
+.empty:
+    mov al, '.'
+    mov bl, 0x08
+    call mines_putc_attr
+.next:
+    inc byte [mine_tmp_x]
+    cmp byte [mine_tmp_x], 10
+    jb .col
+    mov al, '|'
+    mov bl, 0x07
+    call mines_putc_attr
+    inc byte [mine_tmp_y]
+    cmp byte [mine_tmp_y], 20
+    jb .row
+    ; bottom
+    mov dh, 24
+    mov dl, 25
+    call mines_set_cursor
+    mov si, g2048_sep
+    call print_string
+    pop di
+    pop si
+    pop dx
+    pop cx
+    pop bx
+    pop ax
+    ret
+
+; returns AL=1 if cell mine_tmp_x, mine_tmp_y is filled (field or active piece)
+tet_cell_filled:
+    push bx
+    push cx
+    push dx
+    push si
+    push di
+    ; check field
+    mov al, [mine_tmp_y]
+    mov ah, 10
+    mul ah
+    mov bl, [mine_tmp_x]
+    xor bh, bh
+    add ax, bx
+    mov si, tet_field
+    add si, ax
+    cmp byte [si], 0
+    jne .yes
+    ; check active piece
+    call tet_shape_ptr
+    xor bh, bh
+.pr:
+    cmp bh, 4
+    jae .no
+    xor bl, bl
+.pc:
+    cmp bl, 4
+    jae .prn
+    mov al, [si]
+    cmp al, 0
+    je .pn
+    mov al, [tet_px]
+    add al, bl
+    mov dl, [tet_py]
+    add dl, bh
+    cmp al, [mine_tmp_x]
+    jne .pn
+    cmp dl, [mine_tmp_y]
+    jne .pn
+    jmp .yes
+.pn:
+    inc si
+    inc bl
+    jmp .pc
+.prn:
+    inc bh
+    jmp .pr
+.no:
+    xor al, al
+    jmp .done
+.yes:
+    mov al, 1
+.done:
+    pop di
+    pop si
+    pop dx
+    pop cx
+    pop bx
+    ret

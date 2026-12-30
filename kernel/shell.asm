@@ -34,7 +34,13 @@ shell_execute_line:
     mov di, cmd_time
     call strcmp
     jc .time
+    mov di, cmd_date
+    call strcmp
+    jc .date
     mov di, cmd_clear
+    call strcmp
+    jc .clear
+    mov di, cmd_cls
     call strcmp
     jc .clear
     mov di, cmd_info
@@ -49,12 +55,27 @@ shell_execute_line:
     mov di, cmd_calc
     call strcmp
     jc .calc
+    mov di, cmd_mem
+    call strcmp
+    jc .mem
+    mov di, cmd_ver
+    call strcmp
+    jc .ver
+    mov di, cmd_beep
+    call strcmp
+    jc .beep
     mov di, cmd_snake
     call strcmp
     jc .snake
     mov di, cmd_mines
     call strcmp
     jc .mines
+    mov di, cmd_tetris
+    call strcmp
+    jc .tetris
+    mov di, cmd_2048
+    call strcmp
+    jc .g2048
     mov di, cmd_edit
     call strcmp
     jc .edit
@@ -113,6 +134,9 @@ shell_execute_line:
 .time:
     call do_time
     jmp .ret
+.date:
+    call do_date
+    jmp .ret
 .clear:
     call clear_screen
     jmp .ret
@@ -129,11 +153,32 @@ shell_execute_line:
 .calc:
     call do_calc
     jmp .ret
+.mem:
+    call do_mem
+    jmp .ret
+.ver:
+    call do_ver
+    jmp .ret
+.beep:
+    call do_beep
+    jmp .ret
 .snake:
     call do_snake
     jmp .ret
 .mines:
     call do_mines
+    call clear_screen
+    mov si, banner
+    call print_string
+    jmp .ret
+.tetris:
+    call do_tetris
+    call clear_screen
+    mov si, banner
+    call print_string
+    jmp .ret
+.g2048:
+    call do_2048
     call clear_screen
     mov si, banner
     call print_string
