@@ -1021,11 +1021,34 @@ do_mines:
     je .game_loop
     cmp byte [si], 1            ; already open
     je .game_loop
-    ; check mine
+    ; safe first click: if no opened cells and this is mine, relocate mine
     mov di, mine_board
     add di, bx
     cmp byte [di], 9
-    je .hit_mine
+    jne .not_mine
+    call mines_count_opened
+    cmp ax, 0
+    jne .hit_mine
+    ; relocate mine: clear this cell and place mine elsewhere
+    mov byte [di], 0
+    push bx
+.reloc:
+    call mines_rand_cell
+    mov si, mine_board
+    add si, ax
+    cmp byte [si], 9
+    je .reloc
+    ; don't place on same cell
+    cmp ax, bx
+    je .reloc
+    mov byte [si], 9
+    pop bx
+    call mines_recalc_numbers
+    ; reload di/bx context for opening
+    call mines_get_index
+    mov di, mine_board
+    add di, bx
+.not_mine:
     ; open cell (flood fill if zero)
     mov al, [mine_cur_x]
     mov ah, [mine_cur_y]
@@ -1063,6 +1086,106 @@ mines_get_index:
     xor bh, bh
     add ax, bx
     mov bx, ax
+    pop ax
+    ret
+
+mines_count_opened:
+    push bx
+    push cx
+    push si
+    xor ax, ax
+    mov si, mine_state
+    mov cx, 100
+.co:
+    cmp byte [si], 1
+    jne .co_next
+    inc ax
+.co_next:
+    inc si
+    loop .co
+    pop si
+    pop cx
+    pop bx
+    ret
+
+mines_recalc_numbers:
+    push ax
+    push bx
+    push cx
+    push dx
+    push si
+    push di
+    mov byte [mine_tmp_y], 0
+.ry:
+    mov byte [mine_tmp_x], 0
+.rx:
+    mov al, [mine_tmp_y]
+    mov bl, 10
+    mul bl
+    mov bl, [mine_tmp_x]
+    xor bh, bh
+    add ax, bx
+    mov bx, ax
+    mov si, mine_board
+    add si, bx
+    cmp byte [si], 9
+    je .rnext
+    xor dl, dl
+    mov al, [mine_tmp_y]
+    mov [mine_ny], al
+    dec byte [mine_ny]
+.rny:
+    mov al, [mine_tmp_x]
+    mov [mine_nx], al
+    dec byte [mine_nx]
+.rnx:
+    cmp byte [mine_ny], 10
+    jae .rskip
+    cmp byte [mine_nx], 10
+    jae .rskip
+    mov al, [mine_ny]
+    mov ah, 10
+    mul ah
+    mov bl, [mine_nx]
+    xor bh, bh
+    add ax, bx
+    mov di, mine_board
+    add di, ax
+    cmp byte [di], 9
+    jne .rskip
+    inc dl
+.rskip:
+    inc byte [mine_nx]
+    mov al, [mine_tmp_x]
+    inc al
+    cmp [mine_nx], al
+    jle .rnx
+    inc byte [mine_ny]
+    mov al, [mine_tmp_y]
+    inc al
+    cmp [mine_ny], al
+    jle .rny
+    mov al, [mine_tmp_y]
+    mov bl, 10
+    mul bl
+    mov bl, [mine_tmp_x]
+    xor bh, bh
+    add ax, bx
+    mov di, mine_board
+    add di, ax
+    mov [di], dl
+.rnext:
+    inc byte [mine_tmp_x]
+    cmp byte [mine_tmp_x], 10
+    jb .rx
+    inc byte [mine_tmp_y]
+    cmp byte [mine_tmp_y], 10
+    jb .ry
+    pop di
+    pop si
+    pop dx
+    pop cx
+    pop bx
     pop ax
     ret
 

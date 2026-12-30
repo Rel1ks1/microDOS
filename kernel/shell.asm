@@ -71,6 +71,21 @@ shell_execute_line:
     jc .theme_cmd
 
     mov si, input_buffer
+    mov di, cmd_del
+    call starts_with
+    jc .del
+
+    mov si, input_buffer
+    mov di, cmd_copy
+    call starts_with
+    jc .copy
+
+    mov si, input_buffer
+    mov di, cmd_ren
+    call starts_with
+    jc .ren
+
+    mov si, input_buffer
     mov di, cmd_run
     call starts_with
     jc .run
@@ -140,6 +155,15 @@ shell_execute_line:
     call clear_screen
     mov si, banner
     call print_string
+    jmp .ret
+.del:
+    call do_del
+    jmp .ret
+.copy:
+    call do_copy
+    jmp .ret
+.ren:
+    call do_ren
     jmp .ret
 .run:
     call do_run

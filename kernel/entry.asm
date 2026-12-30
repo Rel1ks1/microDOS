@@ -355,6 +355,12 @@ read_line:
     je .enter
     cmp al, 0x08
     je .backspace
+    cmp ah, 0x48
+    je .history_up
+    cmp ah, 0x50
+    je .history_down
+    cmp al, 0
+    je .loop
     cmp cl, 63
     jae .loop
     stosb
@@ -375,6 +381,75 @@ read_line:
     mov ah, 0x02
     int 0x10
     jmp .loop
+.history_up:
+    ; clear current line on screen
+.hu_clear:
+    cmp cx, 0
+    je .hu_copy
+    dec cx
+    dec di
+    mov ah, 0x03
+    mov bh, 0
+    int 0x10
+    dec dl
+    mov ah, 0x02
+    int 0x10
+    mov ax, 0x0920
+    mov bh, 0
+    mov bl, [theme_color]
+    push cx
+    mov cx, 1
+    int 0x10
+    pop cx
+    jmp .hu_clear
+.hu_copy:
+    mov di, input_buffer
+    mov si, hist_buf
+    xor cx, cx
+.hu_loop:
+    lodsb
+    cmp al, 0
+    je .loop
+    cmp cl, 63
+    jae .loop
+    stosb
+    inc cx
+    push ax
+    mov ah, 0x09
+    mov bh, 0
+    mov bl, [theme_color]
+    push cx
+    mov cx, 1
+    int 0x10
+    pop cx
+    pop ax
+    mov ah, 0x03
+    mov bh, 0
+    int 0x10
+    inc dl
+    mov ah, 0x02
+    int 0x10
+    jmp .hu_loop
+.history_down:
+.hd_clear:
+    cmp cx, 0
+    je .loop
+    dec cx
+    dec di
+    mov ah, 0x03
+    mov bh, 0
+    int 0x10
+    dec dl
+    mov ah, 0x02
+    int 0x10
+    mov ax, 0x0920
+    mov bh, 0
+    mov bl, [theme_color]
+    push cx
+    mov cx, 1
+    int 0x10
+    pop cx
+    jmp .hd_clear
 .backspace:
     cmp cx, 0
     je .loop
@@ -398,6 +473,26 @@ read_line:
 .enter:
     xor al, al
     stosb
+    ; save to history if not empty
+    cmp byte [input_buffer], 0
+    je .no_hist
+    push si
+    push di
+    push cx
+    mov si, input_buffer
+    mov di, hist_buf
+    mov cx, 64
+.hc:
+    lodsb
+    stosb
+    cmp al, 0
+    je .hc_done
+    loop .hc
+.hc_done:
+    pop cx
+    pop di
+    pop si
+.no_hist:
     call newline
     pop cx
     pop di
@@ -920,6 +1015,343 @@ do_save:
     pop ax
     ret
 
+
+; =============================================
+; FS: DEL / COPY / REN
+; =============================================
+
+fs_skip_spaces:
+    ; SI points to string, advance past spaces
+.ss:
+    cmp byte [si], ' '
+    jne .ss_done
+    inc si
+    jmp .ss
+.ss_done:
+    ret
+
+fs_copy_arg:
+    ; copy token from SI to DI until space or 0, NUL terminate DI
+    ; returns SI at delimiter
+    push cx
+    mov cx, 12
+.ca:
+    mov al, [si]
+    cmp al, 0
+    je .ca_end
+    cmp al, ' '
+    je .ca_end
+    mov [di], al
+    inc si
+    inc di
+    loop .ca
+    ; skip remaining chars of long token
+.ca_skip:
+    mov al, [si]
+    cmp al, 0
+    je .ca_end
+    cmp al, ' '
+    je .ca_end
+    inc si
+    jmp .ca_skip
+.ca_end:
+    mov byte [di], 0
+    pop cx
+    ret
+
+do_del:
+    push ax
+    push bx
+    push cx
+    push dx
+    push si
+    push di
+    mov si, input_buffer
+    add si, 4
+    call fs_skip_spaces
+    cmp byte [si], 0
+    jne .has
+    mov si, fs_usage_del
+    call print_string
+    jmp .done
+.has:
+    ; copy name to fs_name_buf
+    push si
+    mov di, fs_name_buf
+    pop si
+    call fs_copy_arg
+    call fs_load_dir
+    jc .disk_err
+    mov di, fs_dir_buffer
+    mov cx, 32
+.find:
+    cmp byte [di + 15], 1
+    jne .next
+    push cx
+    push di
+    mov si, fs_name_buf
+    call fs_match_name
+    pop di
+    pop cx
+    jc .found
+.next:
+    add di, 16
+    loop .find
+    mov si, fs_not_found
+    call print_string
+    jmp .done
+.found:
+    mov byte [di + 15], 0
+    mov cx, 16
+    xor al, al
+.clr:
+    mov [di], al
+    inc di
+    loop .clr
+    call fs_save_dir
+    jc .disk_err
+    mov si, fs_del_ok
+    call print_string
+    jmp .done
+.disk_err:
+    mov si, fs_err_write
+    call print_string
+.done:
+    pop di
+    pop si
+    pop dx
+    pop cx
+    pop bx
+    pop ax
+    ret
+
+do_copy:
+    push ax
+    push bx
+    push cx
+    push dx
+    push si
+    push di
+    mov si, input_buffer
+    add si, 5
+    call fs_skip_spaces
+    cmp byte [si], 0
+    jne .has1
+    mov si, fs_usage_copy
+    call print_string
+    jmp .done
+.has1:
+    mov di, fs_name_buf
+    call fs_copy_arg
+    call fs_skip_spaces
+    cmp byte [si], 0
+    jne .has2
+    mov si, fs_usage_copy
+    call print_string
+    jmp .done
+.has2:
+    mov di, fs_name2_buf
+    call fs_copy_arg
+    ; load src
+    call fs_load_dir
+    jc .disk_err
+    mov di, fs_dir_buffer
+    mov cx, 32
+.find_src:
+    cmp byte [di + 15], 1
+    jne .next_src
+    push cx
+    push di
+    mov si, fs_name_buf
+    call fs_match_name
+    pop di
+    pop cx
+    jc .src_found
+.next_src:
+    add di, 16
+    loop .find_src
+    mov si, fs_not_found
+    call print_string
+    jmp .done
+.src_found:
+    ; read src data
+    mov ax, [di + 11]
+    mov [fs_tmp_word], ax
+    mov ax, [di + 13]
+    mov [fs_tmp_len], ax
+    mov ax, [fs_tmp_word]
+    mov bx, fs_file_buffer
+    call read_sector_lba
+    jc .disk_err
+    inc ax
+    add bx, 512
+    call read_sector_lba
+    jc .disk_err
+    ; find/create dst
+    call fs_load_dir
+    jc .disk_err
+    mov di, fs_dir_buffer
+    mov cx, 32
+    mov bx, 0xFFFF
+    xor dx, dx
+.scan_dst:
+    cmp byte [di + 15], 1
+    je .check_dst
+    cmp bx, 0xFFFF
+    jne .adv_dst
+    mov bx, dx
+    jmp .adv_dst
+.check_dst:
+    push cx
+    push di
+    mov si, fs_name2_buf
+    call fs_match_name
+    pop di
+    pop cx
+    jc .dst_overwrite
+.adv_dst:
+    add di, 16
+    inc dx
+    loop .scan_dst
+    cmp bx, 0xFFFF
+    je .disk_full
+    mov ax, bx
+    shl ax, 4
+    mov di, fs_dir_buffer
+    add di, ax
+    mov dx, bx
+.dst_overwrite:
+    mov ax, dx
+    shl ax, 1
+    add ax, 2
+    mov [di + 11], ax
+    mov ax, [fs_tmp_len]
+    mov [di + 13], ax
+    mov byte [di + 15], 1
+    push di
+    mov si, fs_name2_buf
+    mov cx, 11
+.copy_name2:
+    lodsb
+    or al, al
+    jz .pad2
+    stosb
+    loop .copy_name2
+    jmp .name2_done
+.pad2:
+    mov al, ' '
+    rep stosb
+.name2_done:
+    pop di
+    mov ax, [di + 11]
+    mov bx, fs_file_buffer
+    call write_sector_lba
+    jc .disk_err
+    inc ax
+    add bx, 512
+    call write_sector_lba
+    jc .disk_err
+    call fs_save_dir
+    jc .disk_err
+    mov si, fs_copy_ok
+    call print_string
+    jmp .done
+.disk_full:
+    mov si, fs_err_full
+    call print_string
+    jmp .done
+.disk_err:
+    mov si, fs_err_write
+    call print_string
+.done:
+    pop di
+    pop si
+    pop dx
+    pop cx
+    pop bx
+    pop ax
+    ret
+
+do_ren:
+    push ax
+    push bx
+    push cx
+    push dx
+    push si
+    push di
+    mov si, input_buffer
+    add si, 4
+    call fs_skip_spaces
+    cmp byte [si], 0
+    jne .has1
+    mov si, fs_usage_ren
+    call print_string
+    jmp .done
+.has1:
+    mov di, fs_name_buf
+    call fs_copy_arg
+    call fs_skip_spaces
+    cmp byte [si], 0
+    jne .has2
+    mov si, fs_usage_ren
+    call print_string
+    jmp .done
+.has2:
+    mov di, fs_name2_buf
+    call fs_copy_arg
+    call fs_load_dir
+    jc .disk_err
+    mov di, fs_dir_buffer
+    mov cx, 32
+.find:
+    cmp byte [di + 15], 1
+    jne .next
+    push cx
+    push di
+    mov si, fs_name_buf
+    call fs_match_name
+    pop di
+    pop cx
+    jc .found
+.next:
+    add di, 16
+    loop .find
+    mov si, fs_not_found
+    call print_string
+    jmp .done
+.found:
+    ; rename in place
+    push di
+    mov si, fs_name2_buf
+    mov cx, 11
+.rn:
+    lodsb
+    or al, al
+    jz .rn_pad
+    stosb
+    loop .rn
+    jmp .rn_done
+.rn_pad:
+    mov al, ' '
+    rep stosb
+.rn_done:
+    pop di
+    call fs_save_dir
+    jc .disk_err
+    mov si, fs_ren_ok
+    call print_string
+    jmp .done
+.disk_err:
+    mov si, fs_err_write
+    call print_string
+.done:
+    pop di
+    pop si
+    pop dx
+    pop cx
+    pop bx
+    pop ax
+    ret
 ; =============================================
 ; EDITOR
 ; =============================================

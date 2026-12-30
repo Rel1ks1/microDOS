@@ -1,0 +1,21 @@
+name: Build microDOS image
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install NASM
+        run: sudo apt-get update && sudo apt-get install -y nasm
+      - name: Build image
+        run: make clean && make
+      - name: Upload image artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: microDOS-img
+          path: build/microdos.img

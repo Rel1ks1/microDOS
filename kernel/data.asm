@@ -199,7 +199,7 @@ banner          db 'microDOS v0.9.2 PyShell - 16-bit OS', 0x0d, 0x0a
 prompt          db '> ', 0
 unknown_msg     db 'unknown command', 0x0d, 0x0a, 0
 help_msg        db 'commands:', 0x0d, 0x0a
-                db '  help dir type save edit run', 0x0d, 0x0a
+                db '  help dir type save del copy ren edit run', 0x0d, 0x0a
                 db '  time clear info neofetch calc', 0x0d, 0x0a
                 db '  snake mines gfx visual16 theme reboot', 0x0d, 0x0a
                 db '', 0x0d, 0x0a
@@ -266,6 +266,9 @@ cmd_info        db 'info', 0
 cmd_reboot      db 'reboot', 0
 cmd_neofetch    db 'neofetch', 0
 cmd_calc        db 'calc', 0
+cmd_del         db 'del ', 0
+cmd_copy        db 'copy ', 0
+cmd_ren         db 'ren ', 0
 cmd_snake       db 'snake', 0
 cmd_mines       db 'mines', 0
 cmd_theme       db 'theme', 0
@@ -294,6 +297,13 @@ fs_empty_lbl    db ' (no files on disk)', 0x0d, 0x0a, 0
 fs_prompt_name  db 'Filename: ', 0
 fs_prompt_save  db 'Save as filename: ', 0
 fs_not_found    db 'File not found!', 0x0d, 0x0a, 0
+fs_del_ok       db 'File deleted.', 0x0d, 0x0a, 0
+fs_copy_ok      db 'File copied.', 0x0d, 0x0a, 0
+fs_ren_ok       db 'File renamed.', 0x0d, 0x0a, 0
+fs_usage_del    db 'Usage: del NAME', 0x0d, 0x0a, 0
+fs_usage_copy   db 'Usage: copy SRC DST', 0x0d, 0x0a, 0
+fs_usage_ren    db 'Usage: ren SRC DST', 0x0d, 0x0a, 0
+fs_same_name    db 'Source and dest are same', 0x0d, 0x0a, 0
 fs_save_ok      db 'File saved.', 0x0d, 0x0a, 0
 fs_err_full     db 'Directory full!', 0x0d, 0x0a, 0
 fs_err_empty_buf db 'Editor empty! Write text first.', 0x0d, 0x0a, 0
@@ -360,3 +370,11 @@ mine_ty         db 0
 mine_game_over  db 0
 mine_win        db 0
 mine_seed       dw 12345
+
+; --- FS extra buffers ---
+fs_name_buf     times 13 db 0
+fs_name2_buf    times 13 db 0
+fs_tmp_word     dw 0
+fs_tmp_len      dw 0
+
+hist_buf        times 64 db 0

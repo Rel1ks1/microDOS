@@ -24,9 +24,12 @@ This project is a cleaned-up/refactored version of the original [microDOS protot
 
 ## Commands (shell)
 
-- `help`, `dir`, `type`, `save`, `edit`, `run`
+- `help`, `dir`, `type`, `save`, `del`, `copy`, `ren`, `edit`, `run`
 - `time`, `clear`, `info`, `neofetch`, `calc`
 - `snake`, `mines`, `gfx`, `visual16`, `theme`, `reboot`
+
+Shell extras:
+- `Up/Down` arrow: command history (last command recall)
 
 ## Minesweeper controls
 
@@ -83,4 +86,5 @@ make run-hdd  # HDD-style boot
 ## Notes
 
 - This is a **16-bit real-mode** prototype (not protected mode / not 32-bit).
-- Kernel filesystem code still uses legacy CHS assumptions in some places (next refactor target).
+- Kernel filesystem is a simple custom sector-based FlatFS (not FAT yet).
+- GitHub Actions workflow builds `microdos.img` on push.
